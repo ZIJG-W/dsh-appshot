@@ -1,0 +1,4 @@
+AppShot.exe
+*.zip
+node_modules/
+*.log

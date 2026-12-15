@@ -1,0 +1,11 @@
+{
+  "name": "@local/dsh-appshot",
+  "version": "1.0.0",
+  "description": "应用快照 · 选择 Windows 窗口，将截图和界面文字加入对话草稿",
+  "type": "module",
+  "exports": { ".": "./index.js", "./client": "./client.js", "./package.json": "./package.json" },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web", "immediately": true, "inject": ["@deepseek-ai/dsh-client-ui-conversation"] }
+  }
+}
