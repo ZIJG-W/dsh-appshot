@@ -4,6 +4,7 @@ window.__ModuleLoader__.load({
     const R = require('react')
     function Button({sessionId:session, appshotContext:ctx}) {
       const [busy, setBusy] = R.useState(false)
+      const [hover, setHover] = R.useState(false)
       const pending = R.useRef(null)
       R.useEffect(() => () => pending.current?.abort(), [session])
       async function pick() {
@@ -36,13 +37,26 @@ window.__ModuleLoader__.load({
           if (pending.current === controller) { pending.current=null; setBusy(false) }
         }
       }
-      return R.createElement('button',{type:'button',title:'应用快照 · 窗口截图与界面文字',
-        disabled:busy,onClick:pick, style:{display:'inline-flex',alignItems:'center',gap:5,
-          padding:'4px 7px',border:'1px solid #8885',borderRadius:8,background:'transparent',
-          color:'inherit',fontSize:12,cursor:busy?'wait':'pointer',whiteSpace:'nowrap'}},
-        R.createElement('svg',{width:15,height:15,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.7},
-          R.createElement('path',{d:'M3 6h4l2-3h6l2 3h4v14H3Z'}),
-          R.createElement('circle',{cx:12,cy:13,r:4})),busy?'选取中':'快照')
+      const active = busy || hover
+      return R.createElement('button', {
+        type:'button', title:'应用快照 · 选择窗口并预览截图和文字',
+        'aria-label':'应用快照', 'aria-busy':busy, 'aria-haspopup':'dialog',
+        disabled:busy, onClick:pick,
+        onPointerEnter:()=>setHover(true), onPointerLeave:()=>setHover(false),
+        style:{
+          display:'inline-flex', alignItems:'center', justifyContent:'center', gap:6,
+          padding:'0 9px', height:29, border:'1px solid '+(active?'#719dff85':'#9399aa4a'),
+          borderRadius:9, background:active?'#548aff20':'transparent',
+          color:'inherit', fontFamily:'inherit', fontSize:13, fontWeight:500,
+          cursor:busy?'wait':'pointer', whiteSpace:'nowrap', outlineOffset:2
+        }
+      }, R.createElement('svg',{
+        'aria-hidden':true, width:16, height:16, viewBox:'0 0 20 20',
+        fill:'none', stroke:'currentColor', strokeWidth:1.8, strokeLinecap:'round',
+        strokeLinejoin:'round', style:{color:active?'#6798ff':'inherit'}
+      }, R.createElement('path',{d:'M2 7V4Q2 2 4 2H7 M13 2H16Q18 2 18 4V7 M18 13V16Q18 18 16 18H13 M7 18H4Q2 18 2 16V13'}),
+         R.createElement('path',{d:busy?'M6 10h.2 M10 10h.2 M14 10h.2':'M5 10H15',stroke:'#618fff'})),
+         busy?'选取中':'快照')
     }
     return {inject:['slots','sessions'],apply(ctx) {
       ctx.slots.inject('conversation.input.left',()=>ctx.slots.register({
@@ -51,4 +65,3 @@ window.__ModuleLoader__.load({
     }}
   }
 })
-

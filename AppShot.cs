@@ -3,14 +3,24 @@ using System.IO;
 using System.Text;
 using System.Drawing;
 using System.Drawing.Imaging;
-using System.Windows.Forms;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media.Imaging;
+using System.Windows.Input;
+using System.Windows.Markup;
+using System.Reflection;
+
+using Image = System.Drawing.Image;
+using WpfImage = System.Windows.Controls.Image;
+using Path = System.IO.Path;
 using System.Windows.Automation;
 using System.Runtime.InteropServices;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
-class AppShot : Form {
+class AppShot {
     delegate bool Visit(IntPtr h, IntPtr arg);
     [DllImport("user32.dll")] static extern bool EnumWindows(Visit visit, IntPtr arg);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
@@ -28,10 +38,24 @@ class AppShot : Form {
     class Item {
         public IntPtr H;
         public int Pid;
-        public string Label;
+        public string Label {get; private set;}
+        public string App {get; private set;}
+        public string Caption {get; private set;}
+        public BitmapSource Logo {get; private set;}
         public Item(IntPtr h) {
             H=h; GetWindowThreadProcessId(h,out Pid);
-            Label=Process.GetProcessById(Pid).ProcessName+"  ·  "+Title(h);
+            using(var process=Process.GetProcessById(Pid)){
+                App=process.ProcessName;
+                Caption=Title(h);
+                Label=App+"  ·  "+Caption;
+                try {
+                    var path=process.MainModule.FileName;
+                    if(Path.IsPathRooted(path) && !path.StartsWith(@"\\") && new DriveInfo(Path.GetPathRoot(path)).DriveType==DriveType.Fixed)
+                        using(var icon=Icon.ExtractAssociatedIcon(path)){
+                            if(icon!=null) Logo=Imaging.CreateBitmapSourceFromHIcon(icon.Handle,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
+                        }
+                } catch(Exception) { /* Restricted processes keep the window glyph. */ }
+            }
         }
         public override string ToString(){return Label;}
         public void Check(){
@@ -83,55 +107,6 @@ class AppShot : Form {
             return output.ToString();
         }
     }
-    readonly ComboBox list=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Dock=DockStyle.Fill,DropDownWidth=840 };
-    readonly Button refresh=new Button {Text="刷新",Dock=DockStyle.Fill};
-    readonly Button preview=new Button {Text="生成预览",Dock=DockStyle.Fill};
-    readonly Button add=new Button {Text="加入草稿",Width=120,Height=36,Enabled=false,BackColor=Color.FromArgb(28,92,185),ForeColor=Color.White,FlatStyle=FlatStyle.Flat};
-    readonly CheckBox picture=new CheckBox {Text="窗口截图",Checked=true,AutoSize=true};
-    readonly CheckBox text=new CheckBox {Text="界面文字",Checked=true,AutoSize=true};
-    readonly PictureBox image=new PictureBox {Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.FromArgb(230,234,241)};
-    readonly TextBox tree=new TextBox {Dock=DockStyle.Fill,Multiline=true,ScrollBars=ScrollBars.Vertical,MaxLength=15000};
-    readonly Label status=new Label {Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft};
-    void ClearPreview(){
-        if(image.Image!=null) image.Image.Dispose();
-        image.Image=null; tree.Clear(); add.Enabled=false;
-        status.Text="选择未最小化的窗口，点击「生成预览」。";
-    }
-    void Reload(){
-        ClearPreview(); list.Items.Clear();
-        int self=Process.GetCurrentProcess().Id;
-        EnumWindows(delegate(IntPtr h,IntPtr unused){
-            int hidden;
-            if(IsWindowVisible(h) && !IsIconic(h) && Title(h).Length>0 &&
-                (DwmGetWindowAttribute(h,14,out hidden,4)!=0 || hidden==0)){
-                try { var item=new Item(h); if(item.Pid!=self && Title(h)!="Program Manager") list.Items.Add(item); }
-                catch(ArgumentException){} catch(System.ComponentModel.Win32Exception){}
-            }
-            return true;
-        },IntPtr.Zero);
-        if(list.Items.Count>0) list.SelectedIndex=0;
-    }
-    async void Preview(){
-        ClearPreview();
-        var target=list.SelectedItem as Item;
-        if(target==null || (!picture.Checked && !text.Checked)){status.Text="请选择窗口和至少一种内容。";return;}
-        list.Enabled=refresh.Enabled=preview.Enabled=picture.Enabled=text.Enabled=false;
-        status.Text="正在读取所选窗口…";
-        string errors="";
-        if(picture.Checked) try {
-            var capture=Task.Run(()=>CaptureBitmap(target));
-            if(await Task.WhenAny(capture,Task.Delay(5000))!=capture) throw new Exception("截图超时");
-            image.Image=await capture;
-        } catch(Exception e){ errors+=e.Message+"  "; }
-        if(text.Checked) try {
-            var read=Task.Run(()=>new Reader().Read(target));
-            if(await Task.WhenAny(read,Task.Delay(6000))!=read) throw new Exception();
-            tree.Text=await read;
-        } catch(Exception){errors+="无法读取界面文字。";}
-        list.Enabled=refresh.Enabled=preview.Enabled=picture.Enabled=text.Enabled=true;
-        add.Enabled=image.Image!=null || tree.TextLength>0;
-        status.Text=errors.Length>0?errors:"请检查敏感信息。右侧文字可编辑，黑屏时可取消勾选截图。";
-    }
     static void Output(Image img,string content){
         string png=null;
         if(img!=null) using(var stream=new MemoryStream()){
@@ -140,34 +115,150 @@ class AppShot : Form {
         var json=new JavaScriptSerializer { MaxJsonLength=24000000 }.Serialize(new {png=png,tree=content});
         using(var writer=new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false))) writer.Write(json);
     }
-    AppShot(){
-        Text="应用快照  ·  DeepSeek Harness"; Font=new Font("Microsoft YaHei UI",10);
-        StartPosition=FormStartPosition.CenterScreen; ClientSize=new Size(960,610); MinimumSize=new Size(680,440);
-        BackColor=Color.White; Padding=new Padding(16);
-        var grid=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=3,RowCount=4};
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,90));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,118));
-        foreach(int h in new[]{42,42,0,54}) grid.RowStyles.Add(h==0?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,h));
-        grid.Controls.Add(list,0,0);grid.Controls.Add(refresh,1,0);grid.Controls.Add(preview,2,0);
-        var options=new FlowLayoutPanel {Dock=DockStyle.Fill};
-        options.Controls.AddRange(new Control[]{picture,text});grid.Controls.Add(options,0,1);
-        var split=new SplitContainer {Dock=DockStyle.Fill,Width=900,SplitterDistance=560,SplitterWidth=10};
-        split.Panel1.Controls.Add(image);split.Panel2.Controls.Add(tree);grid.Controls.Add(split,0,2);grid.SetColumnSpan(split,3);
-        grid.Controls.Add(status,0,3);grid.SetColumnSpan(status,2);grid.Controls.Add(add,2,3);add.Anchor=AnchorStyles.Right;
-        Controls.Add(grid);
-        list.SelectedIndexChanged+=delegate{ClearPreview();};
-        refresh.Click+=delegate{Reload();};preview.Click+=delegate{Preview();};
-        add.Click+=delegate{
-            var img=picture.Checked?image.Image:null; string content=text.Checked?tree.Text.Trim():"";
-            if(img==null && content==""){status.Text="请先生成预览并选择要添加的内容。";return;}
-            Output(img,content);Close();
+
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h,int attr,ref int value,int size);
+    static void DarkTitle(Window w){
+        int on=1;
+        DwmSetWindowAttribute(new WindowInteropHelper(w).Handle,20,ref on,4);
+    }
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+    static BitmapSource Source(Bitmap b){
+        var h=b.GetHbitmap();
+        try {return Imaging.CreateBitmapSourceFromHBitmap(h,IntPtr.Zero,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());}
+        finally {DeleteObject(h);}
+    }
+    readonly Window win;
+    readonly ComboBox list;
+    readonly Button preview,refresh,add,zoom;
+    readonly CheckBox picture,words;
+    readonly WpfImage image;
+    readonly TextBox tree;
+    readonly TextBlock status;
+    Bitmap captured;
+    bool busy,attempted;
+    string error="";
+    T Get<T>(string id) where T:class {return (T)win.FindName(id);}
+    void ClearPreview(){
+        image.Source=null;
+        if(captured!=null) captured.Dispose();
+        captured=null; attempted=false; error=""; tree.Clear(); Update();
+    }
+    void Update(){
+        bool pic=picture.IsChecked==true, txt=words.IsChecked==true;
+        bool show=pic && captured!=null;
+        bool hasText=!String.IsNullOrWhiteSpace(tree.Text);
+        list.IsEnabled=refresh.IsEnabled=picture.IsEnabled=words.IsEnabled=!busy;
+        preview.IsEnabled=!busy && (pic || txt) && list.SelectedItem!=null;
+        add.IsEnabled=!busy && (show || (txt && hasText));
+        image.Visibility=zoom.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+        Get<StackPanel>("Empty").Visibility=show?Visibility.Collapsed:Visibility.Visible;
+        tree.Visibility=txt && attempted?Visibility.Visible:Visibility.Collapsed;
+        tree.IsReadOnly=busy;
+        var hint=Get<TextBlock>("Placeholder");
+        hint.Visibility=txt && tree.Text.Length>0?Visibility.Collapsed:Visibility.Visible;
+        hint.Text=!txt?"已关闭文字提取":busy?"正在读取界面文字…":attempted?"没有可用文字，可在这里输入补充说明。":"生成预览后，可在这里编辑窗口中的文字和控件名称。";
+        Get<TextBlock>("Count").Text=!txt?"":!attempted?"可编辑":tree.Text.Trim().Length+" 字";
+        Get<TextBlock>("Size").Text=show?captured.Width+" × "+captured.Height:"";
+        Get<TextBlock>("PreviewLabel").Text=busy?"正在生成":attempted?"重新预览":"生成预览";
+        Get<TextBlock>("EmptyTitle").Text=!pic?"已关闭截图":busy?"正在截取窗口":attempted?"暂无截图":"预览所选窗口";
+        Get<TextBlock>("EmptyTip").Text=!pic?"勾选「窗口截图」即可启用":busy?"请稍候":attempted?"点击「重新预览」再试一次":"选择上方的窗口，点击「生成预览」";
+        status.Text=busy?"正在读取所选窗口…":list.SelectedItem==null?"请还原目标窗口，再刷新列表。":
+          !pic && !txt?"请至少勾选一种内容。":error!=""?error:
+          attempted?"请检查敏感信息。只有勾选的内容会加入草稿。":"快照仅加入对话草稿，由你决定何时发送。";
+    }
+    void Reload(){
+        var old=list.SelectedItem as Item;
+        list.Items.Clear();
+        int self=Process.GetCurrentProcess().Id;
+        EnumWindows(delegate(IntPtr h,IntPtr unused){
+            int hidden;
+            if(IsWindowVisible(h) && !IsIconic(h) && Title(h).Length>0 &&
+                (DwmGetWindowAttribute(h,14,out hidden,4)!=0 || hidden==0)){
+                try {
+                    var item=new Item(h);
+                    if(item.Pid!=self && item.Caption!="Program Manager"){
+                        list.Items.Add(item);
+                        if(old!=null && old.H==h && old.Pid==item.Pid) list.SelectedItem=item;
+                    }
+                }catch(ArgumentException){}catch(System.ComponentModel.Win32Exception){}catch(InvalidOperationException){}
+            }
+            return true;
+        },IntPtr.Zero);
+        if(list.SelectedIndex<0 && list.Items.Count>0) list.SelectedIndex=0;
+        Update();
+    }
+    async void Preview(){
+        var target=list.SelectedItem as Item;
+        if(!preview.IsEnabled || target==null) return;
+        busy=true;
+        ClearPreview();
+        if(picture.IsChecked==true) try {
+            var capture=Task.Run(()=>CaptureBitmap(target));
+            if(await Task.WhenAny(capture,Task.Delay(5000))!=capture){
+                capture.GetAwaiter().OnCompleted(delegate{if(capture.Status==TaskStatus.RanToCompletion) capture.Result.Dispose();});
+                throw new Exception("截图超时");
+            }
+            captured=await capture;
+            image.Source=Source(captured);
+            Update();
+        } catch(Exception e){
+            if(captured!=null) captured.Dispose();
+            captured=null;
+            error=e.Message+"  ";
+        }
+        if(words.IsChecked==true) try {
+            var read=Task.Run(()=>new Reader().Read(target));
+            if(await Task.WhenAny(read,Task.Delay(6000))!=read) throw new Exception();
+            tree.Text=await read;
+        } catch(Exception){error+="无法读取界面文字。";}
+        attempted=true; busy=false; Update();
+    }
+    void Enlarge(){
+        if(image.Source==null) return;
+        var enlarged=new WpfImage{Source=image.Source,Stretch=System.Windows.Media.Stretch.Uniform,Margin=new Thickness(12)};
+        var dialog=new Window{Title="截图预览    ·    点击切换原始尺寸    ·    Esc 返回",Owner=win,
+            Background=win.Background,WindowState=WindowState.Maximized,ShowInTaskbar=false};
+        var scroll=new ScrollViewer{Content=enlarged,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=ScrollBarVisibility.Disabled};
+        dialog.Content=scroll;
+        dialog.SourceInitialized+=delegate{DarkTitle(dialog);};
+        dialog.KeyDown+=(s,e)=>{if(e.Key==Key.Escape) dialog.Close();};
+        enlarged.Cursor=Cursors.Hand;
+        enlarged.MouseLeftButtonDown+=delegate{
+            bool full=Double.IsNaN(enlarged.Width);
+            enlarged.Width=full?captured.Width:Double.NaN;
+            scroll.HorizontalScrollBarVisibility=scroll.VerticalScrollBarVisibility=full?ScrollBarVisibility.Auto:ScrollBarVisibility.Disabled;
+            dialog.Title=full?"截图预览    ·    点击适应窗口    ·    Esc 返回":"截图预览    ·    点击切换原始尺寸    ·    Esc 返回";
         };
-        Shown+=delegate{Reload();Activate();};
-        KeyPreview=true; KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Escape) Close();};
+        dialog.ShowDialog();
+    }
+    AppShot(){
+        using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Picker.xaml"))
+            win=(Window)XamlReader.Load(stream);
+        var area=SystemParameters.WorkArea;
+        win.Width=Math.Min(win.Width,area.Width-20); win.Height=Math.Min(win.Height,area.Height-20);
+        list=Get<ComboBox>("Windows"); refresh=Get<Button>("Refresh"); preview=Get<Button>("Preview");
+        add=Get<Button>("Add"); zoom=Get<Button>("Zoom");
+        picture=Get<CheckBox>("Picture"); words=Get<CheckBox>("Words");
+        image=Get<WpfImage>("Shot"); tree=Get<TextBox>("Tree"); status=Get<TextBlock>("Status");
+        list.SelectionChanged+=delegate{ClearPreview();};
+        refresh.Click+=delegate{Reload();}; preview.Click+=delegate{Preview();};
+        picture.Click+=delegate{Update();}; words.Click+=delegate{Update();};
+        tree.TextChanged+=delegate{Update();};
+        zoom.Click+=delegate{Enlarge();};image.MouseLeftButtonDown+=delegate{Enlarge();};
+        Get<Button>("Cancel").Click+=delegate{win.Close();};
+        add.Click+=delegate{
+            if(!add.IsEnabled) return;
+            Output(picture.IsChecked==true?captured:null,words.IsChecked==true?tree.Text.Trim():"");
+            win.Close();
+        };
+        win.SourceInitialized+=delegate{DarkTitle(win);};
+        win.Loaded+=delegate{Reload();win.Activate();};
+        win.Closed+=delegate{if(captured!=null) captured.Dispose();};
+        win.KeyDown+=(s,e)=>{if(e.Key==Key.Escape && !list.IsDropDownOpen) win.Close();};
     }
     [STAThread] static void Main(){
-        SetProcessDpiAwarenessContext(new IntPtr(-4));Application.EnableVisualStyles();
-        Application.Run(new AppShot());
+        SetProcessDpiAwarenessContext(new IntPtr(-4));
+        var app=new Application();
+        app.Run(new AppShot().win);
     }
 }
-
