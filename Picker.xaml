@@ -96,7 +96,8 @@
           </Path>
           <Image Source="{Binding Logo}" Width="20" Height="20" RenderOptions.BitmapScalingMode="HighQuality"/>
         </Grid>
-        <TextBlock Text="{Binding App}" VerticalAlignment="Center" MaxWidth="152" TextTrimming="CharacterEllipsis"/>
+        <TextBlock DockPanel.Dock="Right" Text="{Binding Dimensions}" Foreground="#ADB5C6" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center"/>
+        <TextBlock Text="{Binding App}" VerticalAlignment="Center" MaxWidth="100" TextTrimming="CharacterEllipsis"/>
         <Border Width="1" Height="14" Background="#53565F" Margin="12,0"/>
         <TextBlock Text="{Binding Caption}" VerticalAlignment="Center" Foreground="#B7BBC6" TextTrimming="CharacterEllipsis"/>
       </DockPanel>
@@ -191,6 +192,14 @@
     <Grid.RowDefinitions><RowDefinition Height="82"/><RowDefinition/><RowDefinition Height="79"/></Grid.RowDefinitions>
     <DockPanel VerticalAlignment="Center">
       <TextBlock Text="选择窗口" VerticalAlignment="Center" Margin="0,0,16,0" Foreground="#D1D4DC"/>
+      <Button DockPanel.Dock="Right" Name="SelectArea" Margin="8,0,0,0" Foreground="White"
+              Background="#406FF1" BorderBrush="#5D87FC" AutomationProperties.Name="框选区域"
+              ToolTip="隐藏快照窗口，在屏幕上拖动框选可见内容。Esc 或右键取消。">
+        <StackPanel Orientation="Horizontal">
+          <Path Margin="0,0,8,0" Data="M4,1 V13 H17 M1,4 H13 V17"/>
+          <TextBlock Text="框选区域"/>
+        </StackPanel>
+      </Button>
       <Button DockPanel.Dock="Right" x:Name="Preview" Background="#2D3954" Foreground="#B9D0FF" BorderBrush="#425785"
               Margin="12,0,0,0" AutomationProperties.Name="生成预览">
         <StackPanel Orientation="Horizontal">
